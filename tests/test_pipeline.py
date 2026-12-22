@@ -4,9 +4,10 @@ import copy
 import subprocess
 from pathlib import Path
 
+import httpx
 import pytest
 
-from bandlab import SERVER_OWNED_KEYS, build_pitched_revision
+from bandlab import SERVER_OWNED_KEYS, BandLabClient, build_pitched_revision
 from pipeline import get_ffmpeg_exe, mux_audio_onto_video, validate_youtube_url
 
 
@@ -143,3 +144,24 @@ def test_mux_audio_onto_video_end_to_end(tmp_path: Path) -> None:
     )
     assert "Video: h264" in probe.stderr
     assert "Audio: aac" in probe.stderr
+
+
+def test_bandlab_client_retries_transient_tls_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("bandlab.time.sleep", lambda _: None)
+    session_file = tmp_path / "session.json"
+    session_file.write_text('{"access_token":"tok","refresh_token":"ref","expires_at":9999999999}', encoding="utf-8")
+
+    with BandLabClient(refresh_token="ref", min_interval_ms=0, session_file=session_file) as client:
+        calls = 0
+
+        def flaky_request(method: str, url: str, **_: object) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            if calls < 3:
+                raise httpx.ConnectError("[SSL: UNEXPECTED_EOF_WHILE_READING] EOF")
+            return httpx.Response(200, json={"id": "user-1"})
+
+        monkeypatch.setattr(client._http, "request", flaky_request)
+        resp = client._request("GET", "https://www.bandlab.com/api/v1.3/me")
+        assert resp.json() == {"id": "user-1"}
+        assert calls == 3

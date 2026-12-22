@@ -109,7 +109,7 @@ class BandLabClient:
         self._last_call_at = 0.0
         self._access_token: str | None = None
         self._expires_at = 0.0
-        self._http = httpx.Client(timeout=timeout)
+        self._http = httpx.Client(timeout=timeout, transport=httpx.HTTPTransport(retries=3))
 
     def close(self) -> None:
         self._http.close()
@@ -209,13 +209,22 @@ class BandLabClient:
             req_headers.update(headers)
 
         self._pace()
-        resp = self._http.request(method, url, headers=req_headers, json=json_body)
+        resp = self._call_with_retry(lambda: self._http.request(method, url, headers=req_headers, json=json_body))
         if resp.status_code == 401 and retry_auth:
             self._get_token(force_refresh=True)
             return self._request(method, url, headers=headers, json_body=json_body, retry_auth=False)
         if resp.status_code >= 400:
             raise RuntimeError(f"BandLab {method} {url} failed (HTTP {resp.status_code}): {resp.text[:400]}")
         return resp
+
+    def _call_with_retry(self, fn: Any, attempts: int = 3) -> Any:
+        for attempt in range(1, attempts + 1):
+            try:
+                return fn()
+            except httpx.TransportError:
+                if attempt >= attempts:
+                    raise
+                time.sleep(float(attempt))
 
     def upload_wav(self, wav_path: Path) -> tuple[str, float]:
         duration = _wav_duration_seconds(wav_path)
@@ -241,11 +250,13 @@ class BandLabClient:
             raise RuntimeError(f"Upload grant response missing 'value': {list(grant.keys())}")
 
         wav_bytes = wav_path.read_bytes()
-        put_resp = self._http.put(
-            upload_url,
-            headers={"Content-Type": "audio/wav"},
-            content=wav_bytes,
-            timeout=180.0,
+        put_resp = self._call_with_retry(
+            lambda: self._http.put(
+                upload_url,
+                headers={"Content-Type": "audio/wav"},
+                content=wav_bytes,
+                timeout=180.0,
+            )
         )
         if put_resp.status_code >= 400:
             raise RuntimeError(f"Presigned WAV upload failed (HTTP {put_resp.status_code}): {put_resp.text[:300]}")
@@ -308,10 +319,14 @@ class BandLabClient:
             raise RuntimeError(f"Mixdown is Ready but no download URL found. Keys: {sorted(mixdown.keys())}")
 
         out_audio_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._http.stream("GET", audio_url, timeout=180.0, follow_redirects=True) as resp:
-            if resp.status_code >= 400:
-                raise RuntimeError(f"Failed to download BandLab mixdown (HTTP {resp.status_code})")
-            with out_audio_path.open("wb") as fh:
-                for chunk in resp.iter_bytes():
-                    fh.write(chunk)
+
+        def _download_mixdown() -> None:
+            with self._http.stream("GET", audio_url, timeout=180.0, follow_redirects=True) as resp:
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"Failed to download BandLab mixdown (HTTP {resp.status_code})")
+                with out_audio_path.open("wb") as fh:
+                    for chunk in resp.iter_bytes():
+                        fh.write(chunk)
+
+        self._call_with_retry(_download_mixdown)
         return out_audio_path
