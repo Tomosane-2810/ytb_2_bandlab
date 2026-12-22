@@ -149,7 +149,7 @@ python -m venv .venv
 Copy-Item .env.example .env
 ```
 
-`ffmpeg` is bundled via `imageio-ffmpeg` — no manual FFmpeg installation or `PATH` changes required.
+`ffmpeg` is bundled via `imageio-ffmpeg` — no manual FFmpeg installation or `PATH` changes required. **Node.js** (or Deno) should be available in `PATH` so `yt-dlp` can solve YouTube JS challenges (EJS) and avoid HTTP `403` download errors.
 
 ### Configure `.env` (for automatic mode)
 

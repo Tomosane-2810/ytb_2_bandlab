@@ -62,6 +62,9 @@ def download_and_extract_wav(url: str, work_dir: Path) -> tuple[Path, Path, str]
         "merge_output_format": "mp4",
         "outtmpl": str(work_dir / "video.%(ext)s"),
         "noplaylist": True,
+        # Enable Node/Deno + EJS solver so yt-dlp solves YouTube n/sig challenges and avoids HTTP 403.
+        "js_runtimes": {"node": {}, "deno": {}},
+        "remote_components": ["ejs:github"],
         "quiet": False,
         "no_warnings": False,
     }
