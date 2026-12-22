@@ -1,6 +1,8 @@
 # ytb_2_bandlab
 
-Windows CLI tool (pure Python) that downloads a YouTube video, pitch-shifts its audio through BandLab (default: `-2` semitones / -1 whole tone), and muxes the rendered audio back onto the original video without re-encoding the video stream.
+Windows CLI tool (pure Python) that downloads a YouTube video, applies audio edits through BandLab (configured by default to a **sample** `-2` semitones / -1 whole tone pitch shift), and muxes the rendered audio back onto the original video without re-encoding the video stream.
+
+> **Note:** The `-2` semitone pitch shift is just a sample default for this starter workflow — the pipeline sends a full BandLab DAW revision payload, so you can customize any mix/effect/mastering setting (see [Extending Audio Edits](#extending-audio-edits)).
 
 ## What It Does
 
@@ -48,6 +50,96 @@ BandLab does not publish an official developer API. The BandLab client in `bandl
    - Downloads the rendered audio URL from `mixdown.file` (with fallback to `audioUrl` / `url`).
 
 > **Disclaimer:** Calling BandLab's private web endpoints can break without notice and conflicts with BandLab's Terms of Use (§4.2.7). Use a **secondary** BandLab account.
+
+## Extending Audio Edits
+
+Because `build_pitched_revision()` in `bandlab.py` clones and submits a full BandLab revision tree, `-2` semitones is only a sample default — you can edit any audio property by modifying `payload`, `first_track`, or `region` inside `build_pitched_revision()` before `POST /api/v1.3/revisions`:
+
+### 1. Region settings (`tracks[0]["regions"][0]`)
+
+All positions and fades are in **seconds** (not beats):
+
+```python
+region.update({
+    "pitchShift": -2,       # semitones (sample default; -12..12)
+    "playbackRate": 1.0,    # speed multiplier (e.g. 0.9 slower, 1.1 faster)
+    "gain": 1.0,            # linear clip gain
+    "fadeIn": 0.0,          # fade-in duration (seconds)
+    "fadeOut": 0.0,         # fade-out duration (seconds)
+})
+```
+
+### 2. Track & master levels
+
+```python
+payload["volume"] = 1.0          # master fader (observed ~0..2 linear scale)
+first_track["volume"] = 1.0      # track fader
+first_track["pan"] = 0.0         # -1.0 (left) .. 1.0 (right)
+```
+
+### 3. BandLab Mastering (server-side)
+
+Set `payload["mastering"]` to bake a mastering preset directly into the rendered mixdown:
+
+```python
+payload["mastering"] = {"preset": "cdMaster", "bypass": False}
+```
+
+Observed preset names (from `bandlab-mcp`):
+- `cdMaster` (UI: "Universal")
+- `tapeMaster`
+- `naturalMastering`
+- `punchMastering`
+- `enhanceClarity`
+- `bassBoostMastering`
+- `spatialMastering`
+- `cinematicMastering`
+
+> Note: `bandlab-mcp` observed that BandLab's API appears to ignore the `intensity` field during rendering and pushes loudness to ~`-12` LUFS.
+
+### 4. Track effects chain (`tracks[0]["effects"]`)
+
+`effects` is the real signal chain in processing order (`effectsData` is only UI preset metadata). Example:
+
+```python
+first_track["effects"] = [
+    {
+        "slug": "threeBandEq",
+        "bypass": False,
+        "params": {"lowGain": 0, "midGain": -1.5, "highGain": 2.0, "midFreq": 2000},
+        "automation": {},
+    },
+    {
+        "slug": "compressor",
+        "bypass": False,
+        "params": {"attack": 0.001, "knee": 6, "ratio": 4, "release": 0.068, "threshold": -20.0},
+        "automation": {},
+    },
+    {
+        "slug": "simpleStudioReverb",
+        "bypass": False,
+        "params": {"color": 8.5, "mix": 2.0, "size": 2.0},
+        "automation": {},
+    },
+]
+```
+
+Other verified slugs include `bossGE7`, `reverbHybrid`, `tapeSimulator`, `expGate`, and `deEsser` (note: `deEsser` acts like a broadband compressor on a full stereo mix — prefer vocal-only tracks).
+
+> **Important:** BandLab accepts any JSON and **silently ignores unknown effect slugs** (still returns HTTP `200`). Always verify slug names and param schemas against [`docs/effects-catalogue.json`](https://github.com/BerkantACUN/bandlab-mcp/blob/main/docs/effects-catalogue.json) in `bandlab-mcp`.
+
+### 5. Stem splitting & paid limits
+
+- **Free (daily limit):** BandLab Splitter (`POST https://source-separation.bandlab.io/v4/separation`) can separate `vocals`, `drums`, `bass`, and `other` stems.
+- **Paid only (HTTP `402` on free accounts):** `guitar`/`piano` stems and Harmonizer require BandLab Membership.
+
+### 6. Simple local edits (skip BandLab)
+
+For basic volume, trim, fade, or loudness normalization, you can add `-af` filters directly in `mux_audio_onto_video()` inside `pipeline.py` (runs in ~1 second with zero network calls), e.g.:
+
+```python
+"-af", "loudnorm=I=-14:TP=-1.5:LRA=11"
+```
 
 ## Windows Setup
 

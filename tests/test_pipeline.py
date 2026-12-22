@@ -77,7 +77,7 @@ def test_mux_audio_onto_video_end_to_end(tmp_path: Path) -> None:
     ffmpeg = get_ffmpeg_exe()
     video_in = tmp_path / "in.mp4"
     audio_in = tmp_path / "new.wav"
-    video_out = tmp_path / "out.mp4"
+    video_out = tmp_path / "Thể điệu Trung Thu.mp4"
 
     subprocess.run(
         [
@@ -103,6 +103,8 @@ def test_mux_audio_onto_video_end_to_end(tmp_path: Path) -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     subprocess.run(
         [
@@ -123,12 +125,21 @@ def test_mux_audio_onto_video_end_to_end(tmp_path: Path) -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
 
     result = mux_audio_onto_video(video_in, audio_in, video_out)
     assert result == video_out
     assert video_out.exists() and video_out.stat().st_size > 0
 
-    probe = subprocess.run([ffmpeg, "-i", str(video_out)], capture_output=True, text=True, check=False)
+    probe = subprocess.run(
+        [ffmpeg, "-i", str(video_out)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
     assert "Video: h264" in probe.stderr
     assert "Audio: aac" in probe.stderr
